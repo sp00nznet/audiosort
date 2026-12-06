@@ -136,7 +136,7 @@ def find_sounds(data, rate, thresh_db=-50.0, min_gap_ms=300, min_len_ms=80, pad_
     ends = np.r_[loud[breaks], loud[-1]] + 1
     pad = int(pad_ms * rate / 1000)
     return [(max(0, s * hop - pad), min(len(data), e * hop + pad))
-            for s, e in zip(starts, ends) if (e - s) * 10 >= min_len_ms]
+            for s, e in zip(starts, ends, strict=True) if (e - s) * 10 >= min_len_ms]
 
 
 def split_file(src, out_dir, **kw):
@@ -284,7 +284,7 @@ def main():
         do_split()
 
     def new_session():
-        st["session"] = OUT_ROOT / datetime.now().strftime("%Y-%m-%d_%H%M%S")  # noqa: DTZ005 -- local time is the point
+        st["session"] = OUT_ROOT / datetime.now().strftime("%Y-%m-%d_%H%M%S")
         st["session"].mkdir(parents=True, exist_ok=True)
 
     def tick():
