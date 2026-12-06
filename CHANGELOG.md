@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+- Auto threshold returned zero clips when sound ran wall to wall: floor + 12 dB landed above
+  every frame. It now uses an Otsu split of the frame-level histogram.
+- A split that finds no clips, or only one, now says why instead of showing an empty list.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added

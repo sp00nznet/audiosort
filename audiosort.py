@@ -105,12 +105,23 @@ def frame_db(data, rate):
 
 
 def auto_threshold(data, rate):
-    """Noise floor (20th percentile frame) + 12 dB, clamped to [-60, -10].
+    """Otsu split of the frame-level histogram (quiet class vs loud class), clamped to [-60, -10].
 
-    ponytail: percentile guess; fails when sounds fill over 80% of the recording, then set it by hand.
+    Two simpler rules each failed on a real recording: floor + 12 dB went above every frame
+    when sound ran wall to wall, and the floor/peak midpoint sank into a background bed and
+    merged sounds. See docs/loopback.md.
     """
     db, _ = frame_db(data, rate)
-    return float(np.clip(np.percentile(db, 20) + 12, -60, -10)) if db.size else -50.0
+    if not db.size:
+        return -50.0
+    hist, edges = np.histogram(np.clip(db, -100, 0), bins=100, range=(-100, 0))
+    w0 = np.cumsum(hist)[:-1].astype(float)          # frames at or below each cut
+    m0 = np.cumsum(hist * (edges[:-1] + 0.5))[:-1]   # their summed level
+    n, mt = w0[-1] + hist[-1], (hist * (edges[:-1] + 0.5)).sum()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        between = (mt * w0 / n - m0) ** 2 / (w0 * (n - w0))
+    return float(np.clip(edges[1 + np.nanargmax(np.where(np.isfinite(between), between, np.nan))], -60, -10)) \
+        if np.isfinite(between).any() else -50.0
 
 
 def find_sounds(data, rate, thresh_db=-50.0, min_gap_ms=300, min_len_ms=80, pad_ms=30):
@@ -248,6 +259,21 @@ def main():
         load_clips(clips)
         resplit_btn.configure(state="normal")
         auto_btn.configure(state="normal")
+        if len(clips) > 1:
+            return
+        db, _ = frame_db(*read_wav(st["src"]))
+        if not db.size or db.max() < -90:
+            messagebox.showinfo("Nothing recorded", "The recording is silent. Check that the sound "
+                                "is playing through the default output device.")
+        elif not clips:
+            messagebox.showinfo("No sounds found", f"Nothing got louder than {db.max():.0f} dB, "
+                                f"so no frame passed the {thresh.get():.0f} dB threshold. "
+                                "Lower 'Silence below dB' and Re-split.")
+        else:
+            messagebox.showinfo("One sound", "The audio never went quiet for long enough to split: "
+                                f"its quiet parts sit around {np.percentile(db[db > -90], 5):.0f} dB. "
+                                "If that's background audio under the sounds, raise 'Silence below "
+                                "dB' above it, or lower 'Min gap ms', and Re-split.")
 
     def auto():
         try:

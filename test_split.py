@@ -42,8 +42,18 @@ rng = np.random.default_rng(0)
 noisy = np.concatenate([silence(1), tone(0.3), silence(0.8), tone(0.3), silence(0.8), tone(0.3), silence(1)])
 noisy = np.clip(noisy + rng.normal(0, 700, noisy.size), -32768, 32767).astype(np.int16)
 th = auto_threshold(stereo(noisy), RATE)
-assert -30 < th < -10, th
+assert 20 * np.log10(700 / 32768) < th < -10, th  # above the bed (-33.4 dB), below the beeps
 assert len(find_sounds(stereo(noisy), RATE, thresh_db=th)) == 3
+
+# sound wall to wall (a music bed with a beat, no gaps): the old floor+12 dB rule put the
+# threshold above every frame and returned zero clips. Auto must still return the sound.
+bed = rng.normal(0, 1000, 20 * RATE)
+beat = np.zeros(20 * RATE)
+for i in range(0, 20 * RATE, RATE // 2):
+    beat[i : i + RATE // 20] = 6000
+wall = np.concatenate([silence(1), np.clip(bed + beat * np.sign(rng.normal(size=bed.size)), -32768, 32767)
+                       .astype(np.int16), silence(0.5)])
+assert len(find_sounds(stereo(wall), RATE, thresh_db=auto_threshold(stereo(wall), RATE))) == 1
 
 with tempfile.TemporaryDirectory() as d:
     src = Path(d) / "rec.wav"

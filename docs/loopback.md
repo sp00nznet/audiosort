@@ -28,8 +28,25 @@ PyAudioWPatch (Apache-2.0) has prebuilt Windows wheels and exposes
 
 ## Background audio and the threshold
 
-The first live test split one 4.8 s blob instead of three beeps. Something else was playing at
-about -30 dBFS, far above the -50 dB default. So the first split after a recording uses
-`auto_threshold`: the 20th-percentile 10 ms frame level plus 12 dB, clamped to [-60, -10].
-With true digital silence that comes out at -60; with a background bed it sits just above the
-bed. On the test recording it picked -21.5 dB and found all three beeps.
+The first split after a recording uses `auto_threshold`. Two simpler rules each failed on a real
+recording before it settled:
+
+1. **Floor + 12 dB** (20th-percentile 10 ms frame + 12 dB). It worked on beeps over a -30 dB
+   background, picking -21.5 dB. Then a real 209 s capture of music never dropped below -40 dB
+   between 1.5 s and 205 s, so the "floor" was the music itself. The threshold landed at
+   -16.2 dB, above 99.9% of frames, and the split returned **zero clips** without saying so.
+2. **Midpoint of the 1st and 99th percentiles.** It fixed the music (-56 dB, one clip), but on
+   the beep test it sank into the background bed and merged two of the three beeps.
+
+Now it uses **Otsu's method** on a 1 dB histogram of frame levels, clipped to [-100, 0]: the cut
+that best separates a quiet class from a loud class, clamped to [-60, -10]. Results on the same
+recordings:
+
+```
+auto -60.0 [(1.9, 206.6)]                              # music, no gaps: one clip
+auto -50.0 []                                          # 0.6 s of digital silence
+auto -21.0 [(1.0, 1.2), (2.1, 2.3), (3.2, 3.4)]        # three beeps over a -30 dB bed
+```
+
+Splitting by silence can't separate sounds that never go quiet. When a split finds zero clips
+or one, the app says how loud the quiet parts were rather than showing an empty list.

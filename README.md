@@ -10,8 +10,7 @@ with Python 3.13.
 
 ## Screenshots
 
-None yet. The window hasn't been captured on a virtual monitor (offstage), and REPO_RULES keeps
-test windows off the real screens.
+![audiosort recording](docs/screenshot.png)
 
 ## Getting Started
 
@@ -60,11 +59,14 @@ Prerequisites: Windows 10 or 11, Python 3.10 or newer (tested on 3.13).
    - Characters Windows doesn't allow in file names (`<>:"/\|?*`) become `_`.
 4. If the cuts are wrong, change the settings and click **Re-split**:
    - **Silence below dB**: anything quieter counts as silence. Raise it (e.g. -30) if
-     background audio joins everything into one clip. **Auto** sets it to 12 dB above the
-     recording's noise floor.
+     background audio joins everything into one clip. **Auto** picks the level that best
+     separates the quiet parts of the recording from the loud ones.
    - **Min gap ms**: silences shorter than this don't split a sound. Lower it to separate
      sounds that come in quick succession.
    - **Min sound ms**: shorter blips are dropped.
+
+   If the audio never goes quiet (music, or a game with a soundtrack behind the sounds), you get
+   one long clip and a note saying how quiet the quiet parts were. Splitting needs real gaps.
 
    Re-split replaces every clip, renamed ones included, and asks first if you've renamed any.
 5. **Open folder** shows the files. Each session is

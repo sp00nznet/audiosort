@@ -1,7 +1,6 @@
 # Roadmap
 
 ## Next
-- A real screenshot in the README, captured with offstage or on a netlab test VM.
 - A waveform view with the cut points marked, so you can see why a split landed where it did.
 
 ## Deferred
