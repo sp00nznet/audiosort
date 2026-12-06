@@ -10,7 +10,9 @@ with Python 3.13.
 
 ## Screenshots
 
-![audiosort recording](docs/screenshot.png)
+![Picking a source](docs/screenshot-source.png)
+
+![A finished split](docs/screenshot.png)
 
 ## Getting Started
 
@@ -65,9 +67,10 @@ Prerequisites: Windows 10 or 11, Python 3.10 or newer (tested on 3.13).
    - **Silence below dB**: anything quieter counts as silence. Raise it (e.g. -30) if
      background audio joins everything into one clip. **Auto** picks the level that best
      separates the quiet parts of the recording from the loud ones.
-   - **Min gap ms** (default 1000): silences shorter than this don't split a sound. The default
-     suits music, where a pause inside a song is shorter than the gap between songs. Lower it
-     (e.g. 300) for sound effects that come in quick succession.
+   - **Min gap ms** (default 300): silences shorter than this don't split a sound. Players
+     leave as little as 0.4 s between tracks, so keep it under that for music. With the
+     automatic threshold near digital silence, a song's own quiet passages rarely count as a
+     gap. Raise it if one song still comes out in pieces.
    - **Min sound ms**: shorter blips are dropped.
 
    If the audio never goes quiet (music, or a game with a soundtrack behind the sounds), you get

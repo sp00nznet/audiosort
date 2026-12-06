@@ -19,6 +19,20 @@ Measured on the workstation (48 kHz stereo, 1 s of silence then three beeps):
 wall 4.81s  file 4.80s  device Speakers (High Definition Audio Device) [Loopback]
 ```
 
+## Minimum gap: 300 ms, not 1000
+
+For one release the default was 1000 ms, to stop songs being cut at their own pauses. The next
+real capture, 7 tracks from a music player, came out as 4 files. The gaps between tracks at the
+auto threshold (-57 dB) were:
+
+```
+490, 2350, 1430, 2280, 730, 440 ms     (2026-12-06 capture, 7 tracks)
+1880, 1340, 1400, 880, 2660 ms         (2026-12-05 capture, 6 tracks)
+```
+
+300 ms splits both captures correctly. A song's own pause rarely falls below -57 dB, so the
+low threshold, not a long gap, is what keeps songs whole.
+
 ## Microphones and slow devices
 
 The source picker also offers WASAPI inputs. Testing them exposed two bugs in the gap filling.

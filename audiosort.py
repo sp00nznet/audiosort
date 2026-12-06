@@ -242,7 +242,7 @@ def main():
     opts = ttk.LabelFrame(root, text="Split", padding=6)
     opts.pack(fill="x", padx=8)
     thresh = tk.DoubleVar(value=-50)
-    gap = tk.IntVar(value=1000)  # music: a pause inside a song is shorter than the gap between songs
+    gap = tk.IntVar(value=300)  # real gaps between tracks measured 440 ms and up; 1000 merged songs
     minlen = tk.IntVar(value=80)
     for label, var, lo, hi, inc in (("Silence below dB", thresh, -90, -10, 1),
                                     ("Min gap ms", gap, 20, 5000, 50),

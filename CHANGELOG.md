@@ -2,8 +2,6 @@
 
 ## [Unreleased]
 
-### Changed
-- Min gap defaults to 1000 ms instead of 300, so a short pause inside a song doesn't cut it in two.
 
 ### Added
 - Source picker: record any output (through loopback) or any input (microphone, line in), not
