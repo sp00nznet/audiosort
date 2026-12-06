@@ -1,0 +1,394 @@
+"""audiosort: record what Windows is playing, split it into separate sounds, name them.
+
+Non-obvious constraint: WASAPI loopback delivers no packets while nothing is playing, so a
+naive recorder collapses every silence and there is nothing left to split on. Recorder fills
+idle time with zeros from the wall clock. See docs/loopback.md.
+"""
+import os
+import re
+import threading
+import time
+import wave
+import winsound
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+OUT_ROOT = Path.home() / "Music" / "audiosort"
+IDLE = 0.1  # seconds without a callback before we count the stream as idle and pad silence
+
+
+class Recorder:
+    """Streams the default output device's loopback into a 16-bit WAV on disk."""
+
+    def __init__(self, path):
+        import pyaudiowpatch as pa  # imported here so splitting/tests work without it
+        self.pa = pa.PyAudio()
+        dev = self.pa.get_default_wasapi_loopback()
+        self.rate, self.ch = int(dev["defaultSampleRate"]), dev["maxInputChannels"]
+        self.name = dev["name"]
+        self.wav = wave.open(str(path), "wb")
+        self.wav.setnchannels(self.ch)
+        self.wav.setsampwidth(2)
+        self.wav.setframerate(self.rate)
+        self.lock = threading.Lock()
+        self.last = time.perf_counter()  # wall time up to which the file is filled
+        self.peak = 0
+        self.frames = 0
+        self.running = True
+        self.stream = self.pa.open(format=pa.paInt16, channels=self.ch, rate=self.rate, input=True,
+                                   input_device_index=dev["index"], frames_per_buffer=1024,
+                                   stream_callback=self._cb)
+        threading.Thread(target=self._pad_loop, daemon=True).start()
+
+    def _write(self, data, n):
+        self.wav.writeframes(data)
+        self.frames += n
+
+    def _cb(self, data, n, _info, _status):
+        with self.lock:
+            if self.running:
+                self._write(data, n)
+                self.peak = max(self.peak, int(np.abs(np.frombuffer(data, np.int16)).max(initial=0)))
+                self.last = time.perf_counter()
+        return (None, 0)  # paContinue
+
+    def _pad_loop(self):
+        while self.running:
+            time.sleep(0.05)
+            with self.lock:
+                now = time.perf_counter()
+                if self.running and now - self.last > IDLE:
+                    n = int((now - self.last) * self.rate)
+                    self._write(bytes(n * self.ch * 2), n)
+                    self.last = now
+
+    def take_peak(self):
+        p, self.peak = self.peak, 0
+        return p
+
+    def stop(self):
+        with self.lock:
+            self.running = False
+        self.stream.stop_stream()
+        self.stream.close()
+        self.pa.terminate()
+        self.wav.close()
+
+
+def read_wav(path):
+    # ponytail: whole file in memory (~700 MB per stereo hour, twice that while splitting);
+    # stream it in blocks if hour-long recordings become normal
+    with wave.open(str(path), "rb") as w:
+        if w.getsampwidth() != 2:
+            raise ValueError("only 16-bit PCM WAV is supported")
+        rate, ch = w.getframerate(), w.getnchannels()
+        data = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, ch)
+    return data, rate
+
+
+def write_wav(path, data, rate):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(data.shape[1])
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(data.tobytes())
+
+
+def frame_db(data, rate):
+    """RMS level in dBFS of each 10 ms frame (loudest channel)."""
+    hop = max(1, rate // 100)
+    n = len(data) // hop
+    x = np.abs(data[: n * hop].astype(np.float32)).max(axis=1).reshape(n, hop) / 32768.0
+    return 20 * np.log10(np.sqrt((x * x).mean(axis=1)) + 1e-10), hop
+
+
+def auto_threshold(data, rate):
+    """Noise floor (20th percentile frame) + 12 dB, clamped to [-60, -10].
+
+    ponytail: percentile guess; fails when sounds fill over 80% of the recording, then set it by hand.
+    """
+    db, _ = frame_db(data, rate)
+    return float(np.clip(np.percentile(db, 20) + 12, -60, -10)) if db.size else -50.0
+
+
+def find_sounds(data, rate, thresh_db=-50.0, min_gap_ms=300, min_len_ms=80, pad_ms=30):
+    """Return [(start, end)] sample ranges of sounds separated by >= min_gap_ms below thresh_db."""
+    db, hop = frame_db(data, rate)
+    loud = np.flatnonzero(db > thresh_db)
+    if loud.size == 0:
+        return []
+    # split wherever two loud frames are further apart than the minimum gap
+    breaks = np.flatnonzero(np.diff(loud) > min_gap_ms / 10)
+    starts = np.r_[loud[0], loud[breaks + 1]]
+    ends = np.r_[loud[breaks], loud[-1]] + 1
+    pad = int(pad_ms * rate / 1000)
+    return [(max(0, s * hop - pad), min(len(data), e * hop + pad))
+            for s, e in zip(starts, ends) if (e - s) * 10 >= min_len_ms]
+
+
+def split_file(src, out_dir, **kw):
+    """Write 1.wav, 2.wav... into out_dir. Returns [(path, start_s, length_s)]."""
+    data, rate = read_wav(src)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clips = []
+    for i, (s, e) in enumerate(find_sounds(data, rate, **kw), 1):
+        p = out_dir / f"{i}.wav"
+        write_wav(p, data[s:e], rate)
+        clips.append((p, s / rate, (e - s) / rate))
+    return clips
+
+
+def clean_name(name):
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip().rstrip(". ")
+    if name.lower().endswith(".wav"):
+        name = name[:-4]
+    return name
+
+
+# ---------------------------------------------------------------- GUI
+
+def main():
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+
+    root = tk.Tk()
+    root.title("audiosort")
+    root.geometry("620x520")
+    root.minsize(520, 400)
+
+    st = {"rec": None, "session": None, "src": None, "t0": 0.0, "auto": set()}
+
+    # --- top bar
+    top = ttk.Frame(root, padding=8)
+    top.pack(fill="x")
+    rec_btn = ttk.Button(top, text="● Record", width=12)
+    rec_btn.pack(side="left")
+    open_btn = ttk.Button(top, text="Open WAV…")
+    open_btn.pack(side="left", padx=6)
+    status = tk.StringVar(value="Ready. Plays from the default output device get recorded.")
+    ttk.Label(top, textvariable=status).pack(side="left", padx=6)
+
+    # --- split settings
+    opts = ttk.LabelFrame(root, text="Split", padding=6)
+    opts.pack(fill="x", padx=8)
+    thresh = tk.DoubleVar(value=-50)
+    gap = tk.IntVar(value=300)
+    minlen = tk.IntVar(value=80)
+    for label, var, lo, hi, inc in (("Silence below dB", thresh, -90, -10, 1),
+                                    ("Min gap ms", gap, 20, 5000, 50),
+                                    ("Min sound ms", minlen, 10, 5000, 10)):
+        ttk.Label(opts, text=label).pack(side="left")
+        ttk.Spinbox(opts, textvariable=var, from_=lo, to=hi, increment=inc, width=6).pack(side="left", padx=(2, 10))
+    resplit_btn = ttk.Button(opts, text="Re-split", state="disabled")
+    resplit_btn.pack(side="right")
+    auto_btn = ttk.Button(opts, text="Auto", width=5, state="disabled")
+    auto_btn.pack(side="right", padx=4)
+
+    # --- clip list
+    mid = ttk.Frame(root, padding=(8, 8, 8, 0))
+    mid.pack(fill="both", expand=True)
+    tree = ttk.Treeview(mid, columns=("name", "len", "at"), show="headings", selectmode="browse")
+    for col, text, w, anchor in (("name", "Name", 320, "w"), ("len", "Length", 80, "e"), ("at", "At", 80, "e")):
+        tree.heading(col, text=text)
+        tree.column(col, width=w, anchor=anchor, stretch=(col == "name"))
+    sb = ttk.Scrollbar(mid, orient="vertical", command=tree.yview)
+    tree.configure(yscrollcommand=sb.set)
+    tree.pack(side="left", fill="both", expand=True)
+    sb.pack(side="right", fill="y")
+
+    # --- rename bar
+    bot = ttk.Frame(root, padding=8)
+    bot.pack(fill="x")
+    ttk.Label(bot, text="Name").pack(side="left")
+    name_var = tk.StringVar()
+    name_ent = ttk.Entry(bot, textvariable=name_var)
+    name_ent.pack(side="left", fill="x", expand=True, padx=6)
+    play_btn = ttk.Button(bot, text="▶ Play")
+    play_btn.pack(side="left")
+    del_btn = ttk.Button(bot, text="Delete")
+    del_btn.pack(side="left", padx=6)
+    folder_btn = ttk.Button(bot, text="Open folder")
+    folder_btn.pack(side="left")
+    ttk.Label(root, text="Enter = rename and go to next   ·   Ctrl+Space or double-click = play",
+              foreground="gray").pack(pady=(0, 6))
+
+    def clip_dir():
+        return st["session"] / "clips"
+
+    def load_clips(clips):
+        tree.delete(*tree.get_children())
+        st["auto"] = {p.name for p, _, _ in clips}
+        for p, at, length in clips:
+            tree.insert("", "end", iid=str(p), values=(p.stem, f"{length:.2f}s", f"{at:.1f}s"))
+        kids = tree.get_children()
+        if kids:
+            tree.selection_set(kids[0])
+            tree.focus(kids[0])
+        name_ent.focus_set()
+        status.set(f"{len(kids)} sounds → {clip_dir()}")
+
+    def do_split():
+        if not st["src"]:
+            return
+        renamed = [i for i in tree.get_children() if Path(i).name not in st["auto"]]
+        if renamed and not messagebox.askyesno("Re-split", f"{len(renamed)} renamed clip(s) will be "
+                                               "deleted and replaced. Continue?"):
+            return
+        winsound.PlaySound(None, 0)
+        for i in tree.get_children():
+            Path(i).unlink(missing_ok=True)
+        try:
+            clips = split_file(st["src"], clip_dir(), thresh_db=thresh.get(), min_gap_ms=gap.get(),
+                               min_len_ms=minlen.get())
+        except (ValueError, tk.TclError, wave.Error) as e:
+            messagebox.showerror("Split failed", str(e))
+            return
+        load_clips(clips)
+        resplit_btn.configure(state="normal")
+        auto_btn.configure(state="normal")
+
+    def auto():
+        try:
+            thresh.set(round(auto_threshold(*read_wav(st["src"]))))
+        except (ValueError, wave.Error, OSError) as e:
+            messagebox.showerror("Can't read WAV", str(e))
+            return
+        do_split()
+
+    def new_session():
+        st["session"] = OUT_ROOT / datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        st["session"].mkdir(parents=True, exist_ok=True)
+
+    def tick():
+        r = st["rec"]
+        if not r:
+            return
+        p = r.take_peak()
+        db = 20 * np.log10(p / 32768) if p else -99
+        status.set(f"Recording {time.perf_counter() - st['t0']:.0f}s   level {db:5.1f} dB   ({r.name})")
+        root.after(200, tick)
+
+    def toggle_rec():
+        if st["rec"]:
+            st["rec"].stop()
+            st["rec"] = None
+            rec_btn.configure(text="● Record")
+            open_btn.configure(state="normal")
+            auto()  # first split picks its own threshold; the user tunes from there
+            return
+        new_session()
+        st["src"] = st["session"] / "recording.wav"
+        try:
+            st["rec"] = Recorder(st["src"])
+        except Exception as e:  # no device, device in exclusive mode, driver errors
+            messagebox.showerror("Can't record", f"Could not open the loopback device:\n{e}")
+            return
+        tree.delete(*tree.get_children())
+        st["t0"] = time.perf_counter()
+        rec_btn.configure(text="■ Stop")
+        open_btn.configure(state="disabled")
+        tick()
+
+    def open_wav():
+        f = filedialog.askopenfilename(filetypes=[("WAV", "*.wav")])
+        if not f:
+            return
+        new_session()
+        st["src"] = Path(f)
+        tree.delete(*tree.get_children())
+        auto()
+
+    def selected():
+        s = tree.selection()
+        return Path(s[0]) if s else None
+
+    def on_select(_=None):
+        p = selected()
+        name_var.set(p.stem if p else "")
+        name_ent.select_range(0, "end")
+
+    def play(_=None):
+        p = selected()
+        if p and p.exists():
+            winsound.PlaySound(str(p), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        return "break"
+
+    def rename(_=None):
+        p = selected()
+        if not p:
+            return
+        new = clean_name(name_var.get())
+        if not new:
+            return
+        dst = p.with_name(new + ".wav")
+        if dst != p:
+            if dst.exists():
+                messagebox.showwarning("Rename", f"{dst.name} already exists.")
+                return
+            winsound.PlaySound(None, 0)  # release the file if it's playing
+            p.rename(dst)
+            idx = tree.index(str(p))
+            vals = list(tree.item(str(p), "values"))
+            tree.delete(str(p))
+            vals[0] = new
+            tree.insert("", idx, iid=str(dst), values=vals)
+            tree.selection_set(str(dst))
+        nxt = tree.next(str(dst))
+        if nxt:
+            tree.selection_set(nxt)
+            tree.see(nxt)
+        name_ent.focus_set()
+
+    def delete(_=None):
+        p = selected()
+        if not p:
+            return
+        winsound.PlaySound(None, 0)
+        nxt = tree.next(str(p)) or tree.prev(str(p))
+        p.unlink(missing_ok=True)
+        tree.delete(str(p))
+        if nxt:
+            tree.selection_set(nxt)
+
+    def open_folder():
+        if st["session"]:
+            os.startfile(clip_dir() if clip_dir().exists() else st["session"])
+        else:
+            OUT_ROOT.mkdir(parents=True, exist_ok=True)
+            os.startfile(OUT_ROOT)
+
+    rec_btn.configure(command=toggle_rec)
+    open_btn.configure(command=open_wav)
+    resplit_btn.configure(command=do_split)
+    auto_btn.configure(command=auto)
+    play_btn.configure(command=play)
+    del_btn.configure(command=delete)
+    folder_btn.configure(command=open_folder)
+    tree.bind("<<TreeviewSelect>>", on_select)
+    tree.bind("<Double-1>", play)
+    tree.bind("<Delete>", delete)
+    name_ent.bind("<Return>", rename)
+    root.bind("<Control-space>", play)
+    def step(move):
+        s = tree.selection()
+        if s and move(s[0]):
+            tree.selection_set(move(s[0]))
+            tree.see(move(s[0]))
+        return "break"
+
+    name_ent.bind("<Up>", lambda e: step(tree.prev))
+    name_ent.bind("<Down>", lambda e: step(tree.next))
+
+    def on_close():
+        if st["rec"]:
+            st["rec"].stop()
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,56 @@
+"""Self-check for the splitter: synthesize tones with gaps, split, count. Run: py test_split.py"""
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+from audiosort import auto_threshold, clean_name, find_sounds, split_file, write_wav
+
+RATE = 48000
+
+
+def tone(sec, hz=440, amp=0.5):
+    t = np.arange(int(sec * RATE)) / RATE
+    return (amp * 32767 * np.sin(2 * np.pi * hz * t)).astype(np.int16)
+
+
+def silence(sec):
+    return np.zeros(int(sec * RATE), np.int16)
+
+
+def stereo(x):
+    return np.stack([x, x], axis=1)
+
+
+# 3 sounds separated by 0.5 s gaps, plus a 0.1 s gap inside sound 2 that must NOT split it
+mono = np.concatenate([silence(0.3), tone(0.4), silence(0.5), tone(0.2), silence(0.1), tone(0.2),
+                       silence(0.5), tone(0.3, amp=0.01), silence(0.4), tone(0.02)])
+data = stereo(mono)
+s = find_sounds(data, RATE, thresh_db=-50, min_gap_ms=300, min_len_ms=80, pad_ms=0)
+assert len(s) == 3, s  # the 20 ms blip is dropped by min_len_ms
+assert abs(s[0][0] / RATE - 0.3) < 0.011 and abs(s[0][1] / RATE - 0.7) < 0.011, s[0]
+assert abs((s[1][1] - s[1][0]) / RATE - 0.5) < 0.02, s[1]  # 0.2 + 0.1 gap + 0.2 kept together
+# a quiet sound (-46 dBFS RMS) disappears when the threshold is raised
+assert len(find_sounds(data, RATE, thresh_db=-40, pad_ms=0)) == 2
+# smaller gap setting splits sound 2 in two
+assert len(find_sounds(data, RATE, min_gap_ms=50, pad_ms=0)) == 4
+assert find_sounds(stereo(silence(1)), RATE) == []
+assert find_sounds(stereo(silence(0)), RATE) == []
+
+# background playing at ~-33 dBFS under three beeps: Auto must pick a threshold between them
+rng = np.random.default_rng(0)
+noisy = np.concatenate([silence(1), tone(0.3), silence(0.8), tone(0.3), silence(0.8), tone(0.3), silence(1)])
+noisy = np.clip(noisy + rng.normal(0, 700, noisy.size), -32768, 32767).astype(np.int16)
+th = auto_threshold(stereo(noisy), RATE)
+assert -30 < th < -10, th
+assert len(find_sounds(stereo(noisy), RATE, thresh_db=th)) == 3
+
+with tempfile.TemporaryDirectory() as d:
+    src = Path(d) / "rec.wav"
+    write_wav(src, data, RATE)
+    clips = split_file(src, Path(d) / "clips")
+    assert [p.name for p, _, _ in clips] == ["1.wav", "2.wav", "3.wav"], clips
+
+assert clean_name('drum: "kick"?.wav') == "drum_ _kick__"
+assert clean_name("  laser.  ") == "laser"
+print("PASS test_split")

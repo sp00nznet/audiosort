@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+setup.log
+*.wav
+
+# never committed (REPO_RULES section 2)
+CLAUDE.md
+.claude/
+.env
