@@ -6,6 +6,8 @@
 - Min gap defaults to 1000 ms instead of 300, so a short pause inside a song doesn't cut it in two.
 
 ### Added
+- Source picker: record any output (through loopback) or any input (microphone, line in), not
+  just the default output.
 - CI on push and PR (ruff and the self-check, on Windows), `CONTRIBUTING.md`, `SECURITY.md`.
 
 ### Fixed

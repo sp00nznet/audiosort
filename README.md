@@ -1,6 +1,6 @@
 # audiosort
 
-Records whatever Windows is playing through the default output device, then cuts the recording
+Records whatever Windows is playing (any output device, or a microphone), then cuts the recording
 into separate sounds at the silences (`1.wav`, `2.wav`, ...) and lets you name each one.
 
 ## Status
@@ -47,17 +47,21 @@ Prerequisites: Windows 10 or 11, Python 3.10 or newer (tested on 3.13).
 
 ## Usage
 
-1. Click **● Record**. The status line shows elapsed time and the level in dBFS. If it stays at
-   -99 while something plays, the sound is going to a device that isn't the default output.
-2. Play the sounds, then click **■ Stop**. The recording is split straight away, using an
+1. Pick a **Source**. It starts on your default output. `Output:` entries record what plays
+   through that device, and `Input:` entries record a microphone or line in. Mixer software that
+   adds virtual outputs (Music, Game, Voice Chat...) lists each one, so you can record a single
+   channel. The list updates when you open it, so a device you've just plugged in shows up.
+2. Click **● Record**. The status line shows elapsed time and the level in dBFS. If it stays at
+   -99 while something plays, the sound is going to a different source.
+3. Play the sounds, then click **■ Stop**. The recording is split straight away, using an
    automatic threshold.
-3. Every row in the list is one sound. The **Name** box is focused, so type a name and press
+4. Every row in the list is one sound. The **Name** box is focused, so type a name and press
    **Enter**. The file is renamed and the next clip is selected, so you can name a whole set
    without touching the mouse.
    - **Ctrl+Space** or double-click plays the selected clip. **Up** and **Down** move through
      the list. **Delete** removes a clip from disk.
    - Characters Windows doesn't allow in file names (`<>:"/\|?*`) become `_`.
-4. If the cuts are wrong, change the settings and click **Re-split**:
+5. If the cuts are wrong, change the settings and click **Re-split**:
    - **Silence below dB**: anything quieter counts as silence. Raise it (e.g. -30) if
      background audio joins everything into one clip. **Auto** picks the level that best
      separates the quiet parts of the recording from the loud ones.
@@ -70,7 +74,7 @@ Prerequisites: Windows 10 or 11, Python 3.10 or newer (tested on 3.13).
    one long clip and a note saying how quiet the quiet parts were. Splitting needs real gaps.
 
    Re-split replaces every clip, renamed ones included, and asks first if you've renamed any.
-5. **Open folder** shows the files. Each session is
+6. **Open folder** shows the files. Each session is
    `%USERPROFILE%\Music\audiosort\<date_time>\`, with `recording.wav` (the full capture) and
    `clips\`.
 

@@ -1,4 +1,4 @@
-"""audiosort: record what Windows is playing, split it into separate sounds, name them.
+"""audiosort: record what Windows is playing (or a mic), split it into separate sounds, name them.
 
 Non-obvious constraint: WASAPI loopback delivers no packets while nothing is playing, so a
 naive recorder collapses every silence and there is nothing left to split on. Recorder fills
@@ -19,27 +19,63 @@ OUT_ROOT = Path.home() / "Music" / "audiosort"
 IDLE = 0.1  # seconds without a callback before we count the stream as idle and pad silence
 
 
-class Recorder:
-    """Streams the default output device's loopback into a 16-bit WAV on disk."""
+def list_sources():
+    """[(label, device index)] for every WASAPI output (as loopback) and input; default output first."""
+    import pyaudiowpatch as pa
+    p = pa.PyAudio()
+    try:
+        wasapi = p.get_host_api_info_by_type(pa.paWASAPI)
+        default_out = p.get_default_wasapi_loopback()["index"]
+        default_in = wasapi["defaultInputDevice"]
+        outs, ins = [], []
+        for i in range(p.get_device_count()):
+            d = p.get_device_info_by_index(i)
+            if d["hostApi"] != wasapi["index"] or d["maxInputChannels"] < 1:
+                continue
+            name = d["name"].removesuffix(" [Loopback]")
+            if d.get("isLoopbackDevice"):
+                outs.append((f"Output: {name}" + (" (default)" if i == default_out else ""), i))
+            else:
+                ins.append((f"Input: {name}" + (" (default)" if i == default_in else ""), i))
+    finally:
+        p.terminate()
+    outs.sort(key=lambda s: s[1] != default_out)  # stable: default first, rest in Windows' order
+    return outs + ins
 
-    def __init__(self, path):
+
+class Recorder:
+    """Streams a WASAPI capture device (default: the default output's loopback) into a 16-bit WAV."""
+
+    def __init__(self, path, index=None):
         import pyaudiowpatch as pa  # imported here so splitting/tests work without it
         self.pa = pa.PyAudio()
-        dev = self.pa.get_default_wasapi_loopback()
-        self.rate, self.ch = int(dev["defaultSampleRate"]), dev["maxInputChannels"]
-        self.name = dev["name"]
-        self.wav = wave.open(str(path), "wb")  # noqa: SIM115 -- open for the whole recording, closed in stop()
-        self.wav.setnchannels(self.ch)
-        self.wav.setsampwidth(2)
-        self.wav.setframerate(self.rate)
-        self.lock = threading.Lock()
-        self.last = time.perf_counter()  # wall time up to which the file is filled
-        self.peak = 0
-        self.frames = 0
-        self.running = True
-        self.stream = self.pa.open(format=pa.paInt16, channels=self.ch, rate=self.rate, input=True,
-                                   input_device_index=dev["index"], frames_per_buffer=1024,
-                                   stream_callback=self._cb)
+        try:
+            dev = (self.pa.get_default_wasapi_loopback() if index is None
+                   else self.pa.get_device_info_by_index(index))
+            self.rate, self.ch = int(dev["defaultSampleRate"]), dev["maxInputChannels"]
+            self.name = dev["name"]
+            self.wav = wave.open(str(path), "wb")  # noqa: SIM115 -- open for the whole recording, closed in stop()
+            self.wav.setnchannels(self.ch)
+            self.wav.setsampwidth(2)
+            self.wav.setframerate(self.rate)
+            self.lock = threading.Lock()
+            self.last = time.perf_counter()  # wall time up to which the file is filled
+            # never shorter than 3 buffers: at 8 kHz one 1024-frame buffer is 128 ms, and padding
+            # between two real buffers would chop the audio
+            self.idle = max(IDLE, 3 * 1024 / self.rate)
+            self.peak = 0
+            self.frames = 0
+            self.running = True
+            self.stream = self.pa.open(format=pa.paInt16, channels=self.ch, rate=self.rate, input=True,
+                                       input_device_index=dev["index"], frames_per_buffer=1024,
+                                       stream_callback=self._cb)
+        except Exception:  # noqa: BLE001 -- release the device and file, the caller reports it
+            if getattr(self, "wav", None):
+                self.wav.close()
+            self.pa.terminate()
+            raise
+        with self.lock:  # opening a mic can take seconds; that time is not silence to pad
+            self.last = time.perf_counter()
         threading.Thread(target=self._pad_loop, daemon=True).start()
 
     def _write(self, data, n):
@@ -59,7 +95,7 @@ class Recorder:
             time.sleep(0.05)
             with self.lock:
                 now = time.perf_counter()
-                if self.running and now - self.last > IDLE:
+                if self.running and now - self.last > self.idle:
                     n = int((now - self.last) * self.rate)
                     self._write(bytes(n * self.ch * 2), n)
                     self.last = now
@@ -178,8 +214,29 @@ def main():
     rec_btn.pack(side="left")
     open_btn = ttk.Button(top, text="Open WAV…")
     open_btn.pack(side="left", padx=6)
-    status = tk.StringVar(value="Ready. Plays from the default output device get recorded.")
+    status = tk.StringVar(value="Ready.")
     ttk.Label(top, textvariable=status).pack(side="left", padx=6)
+
+    # --- source picker: outputs are recorded through loopback, inputs directly
+    src_row = ttk.Frame(root, padding=(8, 0, 8, 8))
+    src_row.pack(fill="x")
+    ttk.Label(src_row, text="Source").pack(side="left")
+    sources = {}  # label -> device index
+    source = tk.StringVar()
+
+    def refresh_sources():
+        try:
+            found = list_sources()
+        except Exception:  # noqa: BLE001 -- no WASAPI / driver trouble: fall back to the default output
+            found = []
+        sources.clear()
+        sources.update(found)
+        src_box.configure(values=list(sources))
+        if source.get() not in sources:
+            source.set(next(iter(sources), ""))
+
+    src_box = ttk.Combobox(src_row, textvariable=source, state="readonly", postcommand=refresh_sources)
+    src_box.pack(side="left", fill="x", expand=True, padx=6)
 
     # --- split settings
     opts = ttk.LabelFrame(root, text="Split", padding=6)
@@ -302,19 +359,23 @@ def main():
             st["rec"] = None
             rec_btn.configure(text="● Record")
             open_btn.configure(state="normal")
+            src_box.configure(state="readonly")
             auto()  # first split picks its own threshold; the user tunes from there
             return
         new_session()
         st["src"] = st["session"] / "recording.wav"
         try:
-            st["rec"] = Recorder(st["src"])
+            st["rec"] = Recorder(st["src"], sources.get(source.get()))
         except Exception as e:  # noqa: BLE001 -- shown to the user; no device, device in exclusive mode, driver errors
-            messagebox.showerror("Can't record", f"Could not open the loopback device:\n{e}")
+            st["src"].unlink(missing_ok=True)  # leave no empty session behind
+            st["session"].rmdir()
+            messagebox.showerror("Can't record", f"Could not open {source.get() or 'the default output'}:\n{e}")
             return
         tree.delete(*tree.get_children())
         st["t0"] = time.perf_counter()
         rec_btn.configure(text="■ Stop")
         open_btn.configure(state="disabled")
+        src_box.configure(state="disabled")
         tick()
 
     def open_wav():
@@ -412,6 +473,7 @@ def main():
             st["rec"].stop()
         root.destroy()
 
+    refresh_sources()
     root.protocol("WM_DELETE_WINDOW", on_close)
     root.mainloop()
 

@@ -19,6 +19,21 @@ Measured on the workstation (48 kHz stereo, 1 s of silence then three beeps):
 wall 4.81s  file 4.80s  device Speakers (High Definition Audio Device) [Loopback]
 ```
 
+## Microphones and slow devices
+
+The source picker also offers WASAPI inputs. Testing them exposed two bugs in the gap filling.
+Neither shows up on loopback:
+
+- **Opening a mic can take about 2 s.** The fill clock started before `pa.open`, so the first
+  check filled the whole open time with silence: a 1 s mic test came out at 3.34 s. The clock
+  now restarts after the stream opens.
+- **At 8 kHz, one 1024-frame buffer lasts 128 ms**, longer than the 100 ms idle limit. Silence
+  was being inserted between real buffers (1 s became 1.45 s). The idle limit is now at least
+  three buffers long (`self.idle`).
+
+After both fixes, 1 s of recording measured 1.00 s (48 kHz mic), 0.90 s (8 kHz mic; the last
+partial buffer is dropped at stop) and 0.91 s (an idle loopback channel).
+
 ## Why PyAudioWPatch and not soundcard
 
 `soundcard` 0.4.6 was tried first. On Python 3.13 with numpy 2.4 its loopback recorder

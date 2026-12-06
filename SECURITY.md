@@ -2,8 +2,8 @@
 
 ## What audiosort touches
 
-- **Records** whatever plays through the default Windows output device while Record is on.
-  That can include voice calls, notification sounds, or anything else playing at the time.
+- **Records** the selected source while Record is on: everything playing through that output
+  device (voice calls, notifications, anything else playing at the time), or a microphone.
 - **Writes** recordings and clips under `%USERPROFILE%\Music\audiosort\`.
 - **Deletes** files only in the session's `clips\` folder: a clip you delete, or the clips a
   Re-split replaces (it asks first if any were renamed). It never deletes `recording.wav` or
