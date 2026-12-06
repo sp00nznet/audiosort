@@ -61,8 +61,9 @@ Prerequisites: Windows 10 or 11, Python 3.10 or newer (tested on 3.13).
    - **Silence below dB**: anything quieter counts as silence. Raise it (e.g. -30) if
      background audio joins everything into one clip. **Auto** picks the level that best
      separates the quiet parts of the recording from the loud ones.
-   - **Min gap ms**: silences shorter than this don't split a sound. Lower it to separate
-     sounds that come in quick succession.
+   - **Min gap ms** (default 1000): silences shorter than this don't split a sound. The default
+     suits music, where a pause inside a song is shorter than the gap between songs. Lower it
+     (e.g. 300) for sound effects that come in quick succession.
    - **Min sound ms**: shorter blips are dropped.
 
    If the audio never goes quiet (music, or a game with a soundtrack behind the sounds), you get

@@ -4,7 +4,7 @@ __pycache__/
 setup.log
 *.wav
 
-# never committed (REPO_RULES section 2)
+# never committed
 CLAUDE.md
 .claude/
 .env

@@ -28,7 +28,7 @@ class Recorder:
         dev = self.pa.get_default_wasapi_loopback()
         self.rate, self.ch = int(dev["defaultSampleRate"]), dev["maxInputChannels"]
         self.name = dev["name"]
-        self.wav = wave.open(str(path), "wb")
+        self.wav = wave.open(str(path), "wb")  # noqa: SIM115 -- open for the whole recording, closed in stop()
         self.wav.setnchannels(self.ch)
         self.wav.setsampwidth(2)
         self.wav.setframerate(self.rate)
@@ -185,7 +185,7 @@ def main():
     opts = ttk.LabelFrame(root, text="Split", padding=6)
     opts.pack(fill="x", padx=8)
     thresh = tk.DoubleVar(value=-50)
-    gap = tk.IntVar(value=300)
+    gap = tk.IntVar(value=1000)  # music: a pause inside a song is shorter than the gap between songs
     minlen = tk.IntVar(value=80)
     for label, var, lo, hi, inc in (("Silence below dB", thresh, -90, -10, 1),
                                     ("Min gap ms", gap, 20, 5000, 50),
@@ -284,7 +284,7 @@ def main():
         do_split()
 
     def new_session():
-        st["session"] = OUT_ROOT / datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        st["session"] = OUT_ROOT / datetime.now().strftime("%Y-%m-%d_%H%M%S")  # noqa: DTZ005 -- local time is the point
         st["session"].mkdir(parents=True, exist_ok=True)
 
     def tick():
@@ -308,7 +308,7 @@ def main():
         st["src"] = st["session"] / "recording.wav"
         try:
             st["rec"] = Recorder(st["src"])
-        except Exception as e:  # no device, device in exclusive mode, driver errors
+        except Exception as e:  # noqa: BLE001 -- shown to the user; no device, device in exclusive mode, driver errors
             messagebox.showerror("Can't record", f"Could not open the loopback device:\n{e}")
             return
         tree.delete(*tree.get_children())

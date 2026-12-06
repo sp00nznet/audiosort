@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+- Min gap defaults to 1000 ms instead of 300, so a short pause inside a song doesn't cut it in two.
+
+### Added
+- CI on push and PR (ruff and the self-check, on Windows), `CONTRIBUTING.md`, `SECURITY.md`.
+
 ### Fixed
 - Auto threshold returned zero clips when sound ran wall to wall: floor + 12 dB landed above
   every frame. It now uses an Otsu split of the frame-level histogram.
