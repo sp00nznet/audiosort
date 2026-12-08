@@ -4,6 +4,8 @@
 
 
 ### Added
+- Optional **Stop after** timer: record for a set time (minutes, `m:ss` or `h:mm:ss`), then stop
+  and split on its own.
 - Source picker: record any output (through loopback) or any input (microphone, line in), not
   just the default output.
 - CI on push and PR (ruff and the self-check, on Windows), `CONTRIBUTING.md`, `SECURITY.md`.

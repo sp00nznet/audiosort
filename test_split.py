@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from audiosort import auto_threshold, clean_name, find_sounds, split_file, write_wav
+from audiosort import auto_threshold, clean_name, find_sounds, fmt_time, parse_duration, split_file, write_wav
 
 RATE = 48000
 
@@ -63,4 +63,15 @@ with tempfile.TemporaryDirectory() as d:
 
 assert clean_name('drum: "kick"?.wav') == "drum_ _kick__"
 assert clean_name("  laser.  ") == "laser"
+
+assert parse_duration("") is None and parse_duration("  ") is None
+assert parse_duration("45") == 2700 and parse_duration("0.5") == 30
+assert parse_duration("3:30") == 210 and parse_duration("1:02:00") == 3720
+for bad in ("0", "abc", "-5", "1:2:3:4", "3:"):
+    try:
+        parse_duration(bad)
+        raise AssertionError(bad)
+    except ValueError:
+        pass
+assert fmt_time(210) == "3:30" and fmt_time(3720) == "1:02:00"
 print("PASS test_split")

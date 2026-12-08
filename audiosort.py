@@ -194,6 +194,26 @@ def clean_name(name):
     return name
 
 
+def parse_duration(text):
+    """'' -> None (no timer); '45' -> 45 min; '3:30' -> 3 min 30 s; '1:02:00' -> 1 h 2 min. Seconds."""
+    text = text.strip()
+    if not text:
+        return None
+    parts = text.split(":")
+    if len(parts) > 3 or not all(p.strip().replace(".", "", 1).isdigit() for p in parts):
+        raise ValueError(f"'{text}' isn't a time. Use minutes (45), m:ss (3:30) or h:mm:ss.")
+    nums = [float(p) for p in parts]
+    secs = nums[0] * 60 if len(nums) == 1 else sum(n * 60 ** i for i, n in enumerate(reversed(nums)))
+    if secs <= 0:
+        raise ValueError("The timer has to be longer than zero. Leave it empty for no timer.")
+    return secs
+
+
+def fmt_time(secs):
+    m, s = divmod(int(secs), 60)
+    return f"{m // 60}:{m % 60:02d}:{s:02d}" if m >= 60 else f"{m}:{s:02d}"
+
+
 # ---------------------------------------------------------------- GUI
 
 def main():
@@ -205,7 +225,7 @@ def main():
     root.geometry("620x520")
     root.minsize(520, 400)
 
-    st = {"rec": None, "session": None, "src": None, "t0": 0.0, "auto": set()}
+    st = {"rec": None, "session": None, "src": None, "t0": 0.0, "limit": None, "auto": set()}
 
     # --- top bar
     top = ttk.Frame(root, padding=8)
@@ -237,6 +257,11 @@ def main():
 
     src_box = ttk.Combobox(src_row, textvariable=source, state="readonly", postcommand=refresh_sources)
     src_box.pack(side="left", fill="x", expand=True, padx=6)
+    ttk.Label(src_row, text="Stop after").pack(side="left")
+    timer = tk.StringVar()  # empty = record until Stop
+    timer_ent = ttk.Entry(src_row, textvariable=timer, width=8)
+    timer_ent.pack(side="left", padx=(4, 0))
+    ttk.Label(src_row, text="min (or m:ss)", foreground="gray").pack(side="left", padx=(4, 0))
 
     # --- split settings
     opts = ttk.LabelFrame(root, text="Split", padding=6)
@@ -348,9 +373,14 @@ def main():
         r = st["rec"]
         if not r:
             return
+        elapsed = time.perf_counter() - st["t0"]
+        if st["limit"] and elapsed >= st["limit"]:
+            toggle_rec()  # timer ran out: stop and split, same as pressing Stop
+            return
         p = r.take_peak()
         db = 20 * np.log10(p / 32768) if p else -99
-        status.set(f"Recording {time.perf_counter() - st['t0']:.0f}s   level {db:5.1f} dB   ({r.name})")
+        left = f" of {fmt_time(st['limit'])}" if st["limit"] else ""
+        status.set(f"Recording {fmt_time(elapsed)}{left}   level {db:5.1f} dB   ({r.name})")
         root.after(200, tick)
 
     def toggle_rec():
@@ -360,7 +390,13 @@ def main():
             rec_btn.configure(text="● Record")
             open_btn.configure(state="normal")
             src_box.configure(state="readonly")
+            timer_ent.configure(state="normal")
             auto()  # first split picks its own threshold; the user tunes from there
+            return
+        try:
+            st["limit"] = parse_duration(timer.get())
+        except ValueError as e:
+            messagebox.showerror("Stop after", str(e))
             return
         new_session()
         st["src"] = st["session"] / "recording.wav"
@@ -376,6 +412,7 @@ def main():
         rec_btn.configure(text="■ Stop")
         open_btn.configure(state="disabled")
         src_box.configure(state="disabled")
+        timer_ent.configure(state="disabled")
         tick()
 
     def open_wav():

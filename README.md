@@ -53,6 +53,9 @@ Prerequisites: Windows 10 or 11, Python 3.10 or newer (tested on 3.13).
    through that device, and `Input:` entries record a microphone or line in. Mixer software that
    adds virtual outputs (Music, Game, Voice Chat...) lists each one, so you can record a single
    channel. The list updates when you open it, so a device you've just plugged in shows up.
+   **Stop after** is optional: leave it empty to record until you click Stop, or enter minutes
+   (`45`), `m:ss` (`3:30`) or `h:mm:ss`, and the recording stops and splits on its own when the
+   time is up.
 2. Click **● Record**. The status line shows elapsed time and the level in dBFS. If it stays at
    -99 while something plays, the sound is going to a different source.
 3. Play the sounds, then click **■ Stop**. The recording is split straight away, using an
