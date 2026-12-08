@@ -228,6 +228,17 @@ def clean_name(name):
     return name
 
 
+def unsplit_session():
+    """Newest session whose recording was never split: the app was closed, killed or ran out of
+    memory mid-recording. The WAV header is rewritten on every write, so the file is still valid."""
+    if not OUT_ROOT.is_dir():
+        return None
+    recs = sorted(OUT_ROOT.glob("*/recording.wav"))
+    if recs and not (recs[-1].parent / "clips").exists() and time.time() - recs[-1].stat().st_mtime > 10:
+        return recs[-1].parent  # (not growing: another audiosort window isn't still recording it)
+    return None
+
+
 def log(msg):
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
@@ -579,7 +590,26 @@ def main():
 
     root.report_callback_exception = on_error
 
+    def recover():
+        s = unsplit_session()
+        if not s:
+            return
+        try:
+            with wave.open(str(s / "recording.wav"), "rb") as w:
+                length = fmt_time(w.getnframes() / w.getframerate())
+        except (wave.Error, EOFError, OSError, ZeroDivisionError):
+            return  # not a usable WAV; nothing to offer
+        if messagebox.askyesno("Unfinished recording", f"The recording in {s.name} ({length}) "
+                               "was never split: audiosort closed or was stopped while it was recording. "
+                               "Split it now?\n\nNo leaves it alone and doesn't ask again."):
+            log(f"recovering {s}")
+            st["session"], st["src"] = s, s / "recording.wav"
+            auto()
+        else:
+            (s / "clips").mkdir(exist_ok=True)  # marks it as seen
+
     refresh_sources()
+    root.after(100, recover)
     root.protocol("WM_DELETE_WINDOW", on_close)
     root.mainloop()
 

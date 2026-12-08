@@ -18,6 +18,9 @@
   failed silently: the file stopped growing and nothing was split. It is now detected within
   3 seconds, stopped, split up to that point, and reported.
 - Closing the window during a recording now asks first, instead of quietly ending it unsplit.
+- If audiosort was killed mid-recording (seen when Windows ran out of commit memory and
+  Python exited without a crash report), the recording was left unsplit. On the next start it
+  now offers to split the newest unsplit recording.
 - Errors no longer vanish under `pythonw`: they're shown, and written with recording start and
   stop times to `Music\audiosort\audiosort.log`.
 - Splitting a 2-hour recording needed about 7 GB of RAM; level detection now works in 10-minute
