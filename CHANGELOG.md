@@ -14,6 +14,14 @@
 - Auto threshold returned zero clips when sound ran wall to wall: floor + 12 dB landed above
   every frame. It now uses an Otsu split of the frame-level histogram.
 - A split that finds no clips, or only one, now says why instead of showing an empty list.
+- A recording that stopped writing (a write error, a device that went away, a stuck writer)
+  failed silently: the file stopped growing and nothing was split. It is now detected within
+  3 seconds, stopped, split up to that point, and reported.
+- Closing the window during a recording now asks first, instead of quietly ending it unsplit.
+- Errors no longer vanish under `pythonw`: they're shown, and written with recording start and
+  stop times to `Music\audiosort\audiosort.log`.
+- Splitting a 2-hour recording needed about 7 GB of RAM; level detection now works in 10-minute
+  blocks.
 
 ## [0.1.0] - 2026-12-05
 

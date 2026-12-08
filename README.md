@@ -86,6 +86,10 @@ Prerequisites: Windows 10 or 11, Python 3.10 or newer (tested on 3.13).
 
 **Open WAV…** splits an existing 16-bit WAV in the same way, without recording.
 
+If a recording stops on its own (a device unplugged, a full disk), audiosort says so, keeps what
+it got and splits it. Each recording's start and stop, and any errors, go to
+`%USERPROFILE%\Music\audiosort\audiosort.log`.
+
 How the recorder deals with WASAPI loopback, and why the threshold is automatic:
 [docs/loopback.md](docs/loopback.md).
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from audiosort import auto_threshold, clean_name, find_sounds, fmt_time, parse_duration, split_file, write_wav
+from audiosort import auto_threshold, clean_name, find_sounds, fmt_time, frame_db, parse_duration, split_file, write_wav
 
 RATE = 48000
 
@@ -74,4 +74,11 @@ for bad in ("0", "abc", "-5", "1:2:3:4", "3:"):
     except ValueError:
         pass
 assert fmt_time(210) == "3:30" and fmt_time(3720) == "1:02:00"
+
+# frame_db works in 10-minute blocks; 11 minutes crosses a block edge and must match the one-shot math
+long = rng.integers(-3000, 3000, size=(11 * 60 * RATE + 123, 2), dtype=np.int16)
+db, hop = frame_db(long, RATE)
+n = len(long) // hop
+x = np.abs(long[: n * hop].astype(np.float32)).max(axis=1).reshape(n, hop) / 32768.0
+assert np.allclose(db, 20 * np.log10(np.sqrt((x * x).mean(axis=1)) + 1e-10))
 print("PASS test_split")

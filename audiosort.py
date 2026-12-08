@@ -8,6 +8,7 @@ import os
 import re
 import threading
 import time
+import traceback
 import wave
 import winsound
 from datetime import datetime
@@ -16,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 OUT_ROOT = Path.home() / "Music" / "audiosort"
+LOG = OUT_ROOT / "audiosort.log"
 IDLE = 0.1  # seconds without a callback before we count the stream as idle and pad silence
 
 
@@ -65,6 +67,7 @@ class Recorder:
             self.idle = max(IDLE, 3 * 1024 / self.rate)
             self.peak = 0
             self.frames = 0
+            self.error = None
             self.running = True
             self.stream = self.pa.open(format=pa.paInt16, channels=self.ch, rate=self.rate, input=True,
                                        input_device_index=dev["index"], frames_per_buffer=1024,
@@ -82,12 +85,21 @@ class Recorder:
         self.wav.writeframes(data)
         self.frames += n
 
+    def _fail(self, e):
+        # both writers run on background threads, where an exception would just end the thread
+        # and the file would silently stop growing; keep it for the GUI to report instead
+        self.error = self.error or e
+        self.running = False
+
     def _cb(self, data, n, _info, _status):
         with self.lock:
             if self.running:
-                self._write(data, n)
-                self.peak = max(self.peak, int(np.abs(np.frombuffer(data, np.int16)).max(initial=0)))
-                self.last = time.perf_counter()
+                try:
+                    self._write(data, n)
+                    self.peak = max(self.peak, int(np.abs(np.frombuffer(data, np.int16)).max(initial=0)))
+                    self.last = time.perf_counter()
+                except Exception as e:  # noqa: BLE001 -- reported by problem()
+                    self._fail(e)
         return (None, 0)  # paContinue
 
     def _pad_loop(self):
@@ -96,21 +108,38 @@ class Recorder:
             with self.lock:
                 now = time.perf_counter()
                 if self.running and now - self.last > self.idle:
-                    n = int((now - self.last) * self.rate)
-                    self._write(bytes(n * self.ch * 2), n)
-                    self.last = now
+                    try:
+                        n = int((now - self.last) * self.rate)
+                        self._write(bytes(n * self.ch * 2), n)
+                        self.last = now
+                    except Exception as e:  # noqa: BLE001 -- reported by problem()
+                        self._fail(e)
+
+    def problem(self):
+        """None while recording is healthy, else why it isn't."""
+        if self.error:
+            return f"Writing the recording failed: {self.error}"
+        if not self.stream.is_active():
+            return "The device stopped sending audio (unplugged, disabled, or its format changed)."
+        return None
 
     def take_peak(self):
         p, self.peak = self.peak, 0
         return p
 
     def stop(self):
-        with self.lock:
-            self.running = False
-        self.stream.stop_stream()
-        self.stream.close()
-        self.pa.terminate()
-        self.wav.close()
+        got = self.lock.acquire(timeout=2)  # a writer stuck holding it must not freeze the GUI too
+        self.running = False
+        if got:
+            self.lock.release()
+        try:
+            self.stream.stop_stream()
+            self.stream.close()
+            self.pa.terminate()
+        except Exception:  # noqa: BLE001 -- a dead device can't be stopped; the file still gets closed
+            pass
+        finally:
+            self.wav.close()
 
 
 def read_wav(path):
@@ -136,8 +165,13 @@ def frame_db(data, rate):
     """RMS level in dBFS of each 10 ms frame (loudest channel)."""
     hop = max(1, rate // 100)
     n = len(data) // hop
-    x = np.abs(data[: n * hop].astype(np.float32)).max(axis=1).reshape(n, hop) / 32768.0
-    return 20 * np.log10(np.sqrt((x * x).mean(axis=1)) + 1e-10), hop
+    out = np.empty(n, np.float32)
+    step = 60000  # frames (10 min) per block: float copies of a whole 2 h recording took 5.5 GB
+    for i in range(0, n, step):
+        j = min(n, i + step)
+        x = np.abs(data[i * hop: j * hop].astype(np.float32)).max(axis=1).reshape(j - i, hop) / 32768.0
+        out[i:j] = 20 * np.log10(np.sqrt((x * x).mean(axis=1)) + 1e-10)
+    return out, hop
 
 
 def auto_threshold(data, rate):
@@ -194,6 +228,15 @@ def clean_name(name):
     return name
 
 
+def log(msg):
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg.rstrip()}\n")
+    except OSError:
+        pass  # logging must never take the app down
+
+
 def parse_duration(text):
     """'' -> None (no timer); '45' -> 45 min; '3:30' -> 3 min 30 s; '1:02:00' -> 1 h 2 min. Seconds."""
     text = text.strip()
@@ -225,7 +268,8 @@ def main():
     root.geometry("620x520")
     root.minsize(520, 400)
 
-    st = {"rec": None, "session": None, "src": None, "t0": 0.0, "limit": None, "auto": set()}
+    st = {"rec": None, "session": None, "src": None, "t0": 0.0, "limit": None, "frames": 0, "grew": 0.0,
+          "auto": set()}
 
     # --- top bar
     top = ttk.Frame(root, padding=8)
@@ -373,9 +417,19 @@ def main():
         r = st["rec"]
         if not r:
             return
-        elapsed = time.perf_counter() - st["t0"]
+        now = time.perf_counter()
+        elapsed = now - st["t0"]
         if st["limit"] and elapsed >= st["limit"]:
             toggle_rec()  # timer ran out: stop and split, same as pressing Stop
+            return
+        if r.frames != st["frames"]:
+            st["frames"], st["grew"] = r.frames, now
+        why = r.problem() or (now - st["grew"] > 3 and "The recording stopped growing.")
+        if why:
+            log(f"recording stopped at {fmt_time(elapsed)}: {why}")
+            toggle_rec()  # keep and split what was recorded
+            messagebox.showerror("Recording stopped", f"Recording stopped at {fmt_time(elapsed)}.\n{why}\n\n"
+                                 "What was recorded up to then is kept and has been split.")
             return
         p = r.take_peak()
         db = 20 * np.log10(p / 32768) if p else -99
@@ -386,6 +440,7 @@ def main():
     def toggle_rec():
         if st["rec"]:
             st["rec"].stop()
+            log(f"stopped after {fmt_time(time.perf_counter() - st['t0'])}: {st['src']}")
             st["rec"] = None
             rec_btn.configure(text="● Record")
             open_btn.configure(state="normal")
@@ -407,8 +462,10 @@ def main():
             st["session"].rmdir()
             messagebox.showerror("Can't record", f"Could not open {source.get() or 'the default output'}:\n{e}")
             return
+        log(f"recording {st['rec'].name}, timer {fmt_time(st['limit']) if st['limit'] else 'off'}: {st['src']}")
         tree.delete(*tree.get_children())
-        st["t0"] = time.perf_counter()
+        st["t0"] = st["grew"] = time.perf_counter()
+        st["frames"] = 0
         rec_btn.configure(text="■ Stop")
         open_btn.configure(state="disabled")
         src_box.configure(state="disabled")
@@ -507,8 +564,20 @@ def main():
 
     def on_close():
         if st["rec"]:
+            if not messagebox.askyesno("Recording", "A recording is running. Stop it and quit?\n\n"
+                                       f"What was recorded so far stays in {st['session']}; "
+                                       "use Open WAV… to split it later."):
+                return
             st["rec"].stop()
+            log(f"closed while recording: {st['src']}")
         root.destroy()
+
+    def on_error(*exc):
+        # pythonw has no console, so Tk's default (print the traceback) shows nothing
+        log("".join(traceback.format_exception(*exc)))
+        messagebox.showerror("audiosort error", f"{exc[1]!r}\n\nDetails are in {LOG}")
+
+    root.report_callback_exception = on_error
 
     refresh_sources()
     root.protocol("WM_DELETE_WINDOW", on_close)
